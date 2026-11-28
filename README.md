@@ -54,6 +54,7 @@ Deploy the client as a static site and the server as a Node.js service. The brow
   - `PORT`: set this only if required by the host; the service defaults to `5000`.
   - `JWT_EXPIRES_IN`: optional, defaults according to the authentication configuration.
   - `GEMINI_API_KEY` and `GEMINI_MODEL`: optional; only configure if enabling AI.
+  - `GITHUB_TOKEN`: optional server-only token to increase GitHub API rate limits. Never add it to frontend environment variables.
 - Provide persistent storage if you need analysis cache files to survive restarts. The cache is temporary and is not required for account or error-history persistence.
 - Expose `/api/health` as the service health-check path.
 - Use HTTPS for the public site and backend. Keep the MongoDB service and backend credentials private.

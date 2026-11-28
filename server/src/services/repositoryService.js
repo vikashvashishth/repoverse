@@ -15,13 +15,35 @@ async function findContentRoot(folder) {
   return visible.length === 1 && visible[0].isDirectory() ? path.join(folder, visible[0].name) : folder;
 }
 
+function githubApiHeaders() {
+  return {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'RepoVerse-3D',
+    ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {})
+  };
+}
+
 async function getGithubRepository(normalizedUrl) {
   const { owner, repo } = repoParts(normalizedUrl);
   try {
-    const response = await axios.get(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, { timeout: 12000, maxRedirects: 0, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'RepoVerse-3D' } });
+    const response = await axios.get(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, { timeout: 12000, maxRedirects: 0, headers: githubApiHeaders() });
     return response.data;
   } catch (error) {
     if (error.response?.status === 404) throw new Error('Repository was not found, is private, or cannot be accessed publicly.');
+    const responseMessage = error.response?.data?.message || '';
+    const rateLimitRemaining = error.response?.headers?.['x-ratelimit-remaining'];
+    if (error.response?.status === 429 || (error.response?.status === 403 && (rateLimitRemaining === '0' || /rate limit/i.test(responseMessage)))) {
+      throw new Error('GitHub API rate limit reached. Try again later or configure GITHUB_TOKEN on the server.');
+    }
+    if (error.response?.status === 401) {
+      throw new Error('GitHub rejected the server API token. Check the GITHUB_TOKEN configuration.');
+    }
+    if (error.response?.status === 403) {
+      throw new Error('GitHub denied access while checking this repository.');
+    }
+    if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+      throw new Error('Timed out while connecting to GitHub. Please try again.');
+    }
     throw new Error('GitHub could not be reached while checking this repository.');
   }
 }
@@ -39,7 +61,7 @@ async function downloadGithubArchive(normalizedUrl, directory, ref) {
     const response = await axios.get(url, { responseType: 'stream', timeout: 30000, maxRedirects: 0, maxContentLength: 100 * 1024 * 1024, headers: { 'User-Agent': 'RepoVerse-3D' } });
     await pipeline(response.data, fs.createWriteStream(archive, { flags: 'wx' }));
   } catch { throw new Error('GitHub archive download failed or exceeded the 30 MB download limit.'); }
-  return { archive, name: details.name || repo };
+  return { archive, name: details.name || repo, details };
 }
 
 async function inspectGithubRepository(url, ref) {
@@ -47,17 +69,16 @@ async function inspectGithubRepository(url, ref) {
   const { owner, repo } = repoParts(normalizedUrl);
   const temp = await makeTemp();
   try {
-    const { archive, name } = await downloadGithubArchive(normalizedUrl, temp, ref);
+    const { archive, name, details } = await downloadGithubArchive(normalizedUrl, temp, ref);
     const extracted = path.join(temp, 'source'); await fsp.mkdir(extracted);
     await safeExtract(archive, extracted);
-    const details = await getGithubRepository(normalizedUrl);
     let sha = ref || null;
     let commitDate = null;
     if (!sha) {
       try {
         const commitResponse = await axios.get(
           `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(details.default_branch)}`,
-          { timeout: 12000, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'RepoVerse-3D' } }
+          { timeout: 12000, headers: githubApiHeaders() }
         );
         sha = commitResponse.data.sha;
         commitDate = commitResponse.data.commit?.committer?.date || commitResponse.data.commit?.author?.date || null;
@@ -68,7 +89,7 @@ async function inspectGithubRepository(url, ref) {
       try {
         const commitResponse = await axios.get(
           `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(ref)}`,
-          { timeout: 12000, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'RepoVerse-3D' } }
+          { timeout: 12000, headers: githubApiHeaders() }
         );
         commitDate = commitResponse.data.commit?.committer?.date || commitResponse.data.commit?.author?.date || null;
       } catch {}
